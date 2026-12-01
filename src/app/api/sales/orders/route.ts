@@ -107,6 +107,52 @@ async function resolveEntityIdFromDoc(raw: unknown): Promise<number | undefined>
   return id ? Number(id) : undefined;
 }
 
+async function resolveRepresentativeUserId(raw: unknown): Promise<number | undefined> {
+  const doc = typeof raw === 'string' ? normalizeDoc(raw) : '';
+  if (!doc) return undefined;
+
+  const directSalesRep = await prisma.user.findFirst({
+    where: { doc, salesRepAdmin: true },
+    select: { id: true },
+  }).catch(() => null);
+  if (directSalesRep?.id) return Number(directSalesRep.id);
+
+  if (doc.length === 14) {
+    const entitySalesRep = await prisma.user.findFirst({
+      where: {
+        salesRepAdmin: true,
+        OR: [
+          { lastEntity: { cnpj: doc } },
+          { userEntities: { some: { entity: { cnpj: doc } } } },
+        ],
+      },
+      select: { id: true },
+      orderBy: [{ lastEntityId: 'asc' }, { id: 'asc' }],
+    }).catch(() => null);
+    if (entitySalesRep?.id) return Number(entitySalesRep.id);
+
+    const entityUser = await prisma.user.findFirst({
+      where: {
+        OR: [
+          { lastEntity: { cnpj: doc } },
+          { userEntities: { some: { entity: { cnpj: doc } } } },
+        ],
+      },
+      select: { id: true },
+      orderBy: [{ lastEntityId: 'asc' }, { id: 'asc' }],
+    }).catch(() => null);
+    if (entityUser?.id) return Number(entityUser.id);
+  }
+
+  const directUser = await prisma.user.findUnique({
+    where: { doc },
+    select: { id: true },
+  }).catch(() => null);
+  if (directUser?.id) return Number(directUser.id);
+
+  return undefined;
+}
+
 function computeWeightKgFromFields(it: { width?: number | null; length?: number | null; grammage?: number | null; quantity?: number | null }): number {
   const w = Number(it.width ?? 0);
   const l = Number(it.length ?? 0);
@@ -347,14 +393,11 @@ export async function POST(request: Request) {
       if (c?.id) clientId = Number(c.id);
     }
     if (representativeDocNorm) {
-      const representativeUser = await prisma.user.findUnique({
-        where: { doc: representativeDocNorm },
-        select: { id: true },
-      }).catch(() => null);
-      if (!representativeUser?.id) {
+      const representativeUserId = await resolveRepresentativeUserId(representativeDocNorm);
+      if (!representativeUserId) {
         return NextResponse.json({ error: 'Representante não encontrado para o representativeDoc informado.' }, { status: 400 });
       }
-      createdById = Number(representativeUser.id);
+      createdById = representativeUserId;
     }
     const parseDate = (value: any): Date | undefined => {
       if (!value) return undefined;
