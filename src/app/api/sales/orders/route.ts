@@ -622,7 +622,7 @@ export async function POST(request: Request) {
       );
     }
 
-    if (clientId) {
+    if (clientId && !isExternalIntegration) {
       const invIds = Array.from(
         new Set(
           normalizedItems
